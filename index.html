@@ -1240,11 +1240,153 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closePivotModal();
 });
 
-function extractRowsFromBuffer(arrayBuffer) {
+function normalizeMonthName(rawVal) {
+  const monthNames = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'
+  ];
+  const idMap = {
+    'jan': 'January', 'januari': 'January', '1': 'January', '01': 'January',
+    'feb': 'February', 'februari': 'February', '2': 'February', '02': 'February',
+    'mar': 'March', 'maret': 'March', '3': 'March', '03': 'March',
+    'apr': 'April', 'april': 'April', '4': 'April', '04': 'April',
+    'mei': 'May', 'may': 'May', '5': 'May', '05': 'May',
+    'jun': 'June', 'juni': 'June', '6': 'June', '06': 'June',
+    'jul': 'July', 'juli': 'July', '7': 'July', '07': 'July',
+    'agu': 'August', 'agt': 'August', 'agustus': 'August', 'aug': 'August', 'august': 'August', '8': 'August', '08': 'August',
+    'sep': 'September', 'sept': 'September', 'september': 'September', '9': 'September', '09': 'September',
+    'okt': 'October', 'oct': 'October', 'oktober': 'October', 'october': 'October', '10': 'October',
+    'nov': 'November', 'nop': 'November', 'november': 'November', '11': 'November',
+    'des': 'December', 'dec': 'December', 'desember': 'December', 'december': 'December', '12': 'December'
+  };
+
+  if (rawVal instanceof Date && !isNaN(rawVal)) {
+    return monthNames[rawVal.getMonth()] || '';
+  }
+
+  const s = String(rawVal ?? '').trim();
+  if (!s) return '';
+
+  // Jika format tanggal YYYY-MM-DD atau DD/MM/YYYY atau MM/DD/YYYY
+  const isoMatch = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (isoMatch) {
+    const mIdx = parseInt(isoMatch[2], 10) - 1;
+    return monthNames[mIdx] || '';
+  }
+  const dmyMatch = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})$/);
+  if (dmyMatch) {
+    const mIdx = parseInt(dmyMatch[2], 10) - 1;
+    return monthNames[mIdx] || '';
+  }
+
+  // Jika format periode seperti "2026-11", "202611", "011/2026", "11.2026", "Period 11"
+  const ymMatch = s.match(/^\d{4}[-/.]?(\d{1,2})$/);
+  if (ymMatch) {
+    const mIdx = parseInt(ymMatch[1], 10) - 1;
+    if (mIdx >= 0 && mIdx < 12) return monthNames[mIdx];
+  }
+  const periodMatch = s.match(/^(?:0?(\d{1,2}))(?:[-/.]\d{2,4})?$/);
+  if (periodMatch) {
+    const mIdx = parseInt(periodMatch[1], 10) - 1;
+    if (mIdx >= 0 && mIdx < 12) return monthNames[mIdx];
+  }
+
+  const lower = s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (idMap[lower]) return idMap[lower];
+  for (const m of monthNames) {
+    if (m.toLowerCase() === lower || m.toLowerCase().startsWith(lower) && lower.length >= 3) {
+      return m;
+    }
+  }
+  return s;
+}
+
+function resolveRowMonth(r, fallbackSlug = '') {
+  const periodKeys = [
+    'Posting Period', 'posting period', 'POSTING PERIOD',
+    'Fiscal Period', 'Period', 'Periode', 'Posting Month'
+  ];
+  for (const k of periodKeys) {
+    if (r[k] !== undefined && r[k] !== null && String(r[k]).trim() !== '') {
+      const norm = normalizeMonthName(r[k]);
+      if (norm) return norm;
+    }
+  }
+
+  // Jika ada kolom Bulan / Month yang sudah disediakan, gunakan langsung
+  const monthKeys = ['Bulan', 'bulan', 'Month', 'month'];
+  for (const k of monthKeys) {
+    if (r[k] !== undefined && r[k] !== null && String(r[k]).trim() !== '') {
+      const norm = normalizeMonthName(r[k]);
+      if (norm) return norm;
+    }
+  }
+
+  // Fallback dari Posting Date jika kolom Bulan & Posting Period kosong
+  const pd = r['Posting Date'];
+  if (pd) {
+    const normPd = normalizeMonthName(pd);
+    if (normPd) return normPd;
+  }
+
+  if (fallbackSlug) {
+    const normSlug = normalizeMonthName(fallbackSlug);
+    if (normSlug) return normSlug;
+  }
+
+  return '';
+}
+
+function buildUserLookupFromWorkbook(wb) {
+  const lookup = new Map();
+  const candidateSheets = wb.SheetNames.filter(n => !['Data', 'data'].includes(n));
+  for (const sName of candidateSheets) {
+    const sheetRows = XLSX.utils.sheet_to_json(wb.Sheets[sName], { defval: '' });
+    for (const row of sheetRows) {
+      const keys = Object.keys(row);
+      const codeKey = keys.find(k => /^(user\s*id|id\s*user|kode\s*user|code|id|no)$/i.test(k.trim()));
+      const nameKey = keys.find(k => /^(user\s*name|nama\s*user|nama\s*lengkap|full\s*name|nama|username)$/i.test(k.trim()));
+      if (codeKey && nameKey) {
+        const codeVal = String(row[codeKey] ?? '').trim();
+        const nameVal = String(row[nameKey] ?? '').trim();
+        if (codeVal && nameVal && codeVal !== nameVal) {
+          lookup.set(codeVal, nameVal);
+        }
+      }
+    }
+  }
+  return lookup;
+}
+
+function resolveUserName(rawUser, userLookup = null) {
+  const s = String(rawUser ?? '').trim();
+  if (!s) return 'Unknown';
+  if (userLookup && userLookup.has(s)) {
+    const mapped = userLookup.get(s);
+    if (mapped && !mapped.toLowerCase().includes(s.toLowerCase())) {
+      return `${mapped} (${s})`;
+    }
+    return mapped;
+  }
+  return s;
+}
+
+function extractRowsFromBuffer(arrayBuffer, fallbackSlug = '') {
   const data = new Uint8Array(arrayBuffer);
   const wb = XLSX.read(data, { type: 'array', cellDates: true });
   const sheetName = wb.SheetNames.includes('Data') ? 'Data' : wb.SheetNames[0];
-  return XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { defval: '' });
+  const rawRows = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { defval: '' });
+  const userLookup = buildUserLookupFromWorkbook(wb);
+
+  return rawRows.map(r => {
+    const resolvedBulan = resolveRowMonth(r, fallbackSlug);
+    const resolvedUser = resolveUserName(r['User Name'] ?? r['Username'] ?? r['User ID'] ?? r['User'], userLookup);
+    return {
+      ...r,
+      __resolvedBulan: resolvedBulan,
+      __resolvedUser: resolvedUser
+    };
+  });
 }
 
 function buildDashboardFromCombinedRows(rows, sourceLabel, isInitialLoad = false) {
@@ -1259,10 +1401,10 @@ function buildDashboardFromCombinedRows(rows, sourceLabel, isInitialLoad = false
 
   for (const r of rows) {
     const unit = String(r['Distrik/Kebun/Unit'] || '').trim();
-    const bulan = String(r['Bulan'] || '').trim();
+    const bulan = String(r.__resolvedBulan || resolveRowMonth(r) || '').trim();
     const status = String(r['Status'] || '').trim();
     const acc = String(r['Local Currency'] || r['Account'] || 'Lainnya').trim();
-    const usr = String(r['User Name'] || 'Unknown').trim();
+    const usr = String(r.__resolvedUser || r['User Name'] || 'Unknown').trim();
     if (!unit || !bulan) continue;
 
     let day = 1;
@@ -1348,7 +1490,9 @@ async function handleFileUpload(evt) {
     let allRows = [];
     for (const f of files) {
       const buf = await f.arrayBuffer();
-      const rows = extractRowsFromBuffer(buf);
+      const slugMatch = f.name.match(/data_([a-z]{3})\.(?:xls|xlsx|csv)$/i);
+      const fallbackSlug = slugMatch ? slugMatch[1].toLowerCase() : '';
+      const rows = extractRowsFromBuffer(buf, fallbackSlug);
       allRows = allRows.concat(rows);
     }
     const label = files.length === 1 ? files[0].name : `${files.length} File Excel Gabungan`;
@@ -1376,7 +1520,7 @@ async function loadRepoDataWorkbook() {
         const resp = await fetch(`${url}?v=${Date.now()}`, { cache: 'no-store' });
         if (!resp.ok) continue;
         const buf = await resp.arrayBuffer();
-        const rows = extractRowsFromBuffer(buf);
+        const rows = extractRowsFromBuffer(buf, item.slug);
         if (rows && rows.length) {
           return { name: url.replace('./', ''), rows };
         }
