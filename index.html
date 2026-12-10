@@ -1196,7 +1196,7 @@ function renderPivotDetailTable() {
         <td class="py-1.5 px-2.5 text-slate-700">${escapePivotHtml(DATA_CUBE.accounts[a] || '-')}</td>
         <td class="py-1.5 px-2.5 font-mono text-slate-600">${escapePivotHtml(postDt)}</td>
         <td class="py-1.5 px-2.5 font-mono text-slate-600">${escapePivotHtml(entryDt)}</td>
-        <td class="py-1.5 px-2.5 font-mono text-slate-700">${escapePivotHtml(usr)}</td>
+        <td class="py-1.5 px-2.5 font-mono text-slate-700">${escapePivotHtml(DATA_CUBE.users[usr] || '-')}</td>
         <td class="py-1.5 px-2.5 text-right font-semibold text-slate-800">${fmtCurrency(amt)}</td>
         <td class="py-1.5 px-2.5 text-slate-600 max-w-xs truncate" title="${escapePivotHtml(txt)}">${escapePivotHtml(txt)}</td>
       </tr>
@@ -1226,7 +1226,7 @@ function exportPivotToExcel() {
     'Local Currency': DATA_CUBE.accounts[r[2]] || '',
     'Posting Date': r[7],
     'Entry Date': r[8],
-    'User Name': r[3],
+    'User Name': DATA_CUBE.users[r[3]] || '',
     'Amount in Local Currency': r[9],
     'Text': r[10]
   }));
