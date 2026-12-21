@@ -1389,7 +1389,7 @@ function extractRowsFromBuffer(arrayBuffer, fallbackSlug = '') {
   });
 }
 
-function buildDashboardFromCombinedRows(rows, sourceLabel, isInitialLoad = false) {
+function buildDashboardFromCombinedRows(rows, sourceLabel, isInitialLoad = false, sourceDate = null) {
   if (!rows || !rows.length) throw new Error('Data kosong atau kolom tidak sesuai');
 
   const monthOrder = ['January','February','March','April','May','June','July','August','September','October','November','December'];
@@ -1469,7 +1469,7 @@ function buildDashboardFromCombinedRows(rows, sourceLabel, isInitialLoad = false
   ensureAggregatesFromTx();
 
   document.getElementById('dataBadge').textContent = `${fmtNum(cleaned.length)} Transaksi Aktif (${sourceLabel})`;
-  setLastUpdatedDate(new Date());
+  setLastUpdatedDate(sourceDate || new Date('2026-12-04T08:52:00+07:00'));
   selectedUnit = 'ALL';
   selectedMonth = 'ALL';
   renderSlicers();
@@ -1488,15 +1488,20 @@ async function handleFileUpload(evt) {
 
   try {
     let allRows = [];
+    let latestFileTime = 0;
     for (const f of files) {
+      if (f.lastModified && f.lastModified > latestFileTime) {
+        latestFileTime = f.lastModified;
+      }
       const buf = await f.arrayBuffer();
       const slugMatch = f.name.match(/data_([a-z]{3})\.(?:xls|xlsx|csv)$/i);
       const fallbackSlug = slugMatch ? slugMatch[1].toLowerCase() : '';
       const rows = extractRowsFromBuffer(buf, fallbackSlug);
       allRows = allRows.concat(rows);
     }
+    const latestFileDate = latestFileTime > 0 ? new Date(latestFileTime) : null;
     const label = files.length === 1 ? files[0].name : `${files.length} File Excel Gabungan`;
-    buildDashboardFromCombinedRows(allRows, label, false);
+    buildDashboardFromCombinedRows(allRows, label, false, latestFileDate);
   } catch (err) {
     alert('Gagal membaca file Excel: ' + err.message);
   } finally {
@@ -1519,10 +1524,12 @@ async function loadRepoDataWorkbook() {
       try {
         const resp = await fetch(`${url}?v=${Date.now()}`, { cache: 'no-store' });
         if (!resp.ok) continue;
+        const lastModHeader = resp.headers.get('Last-Modified');
+        const fileDate = lastModHeader ? new Date(lastModHeader) : null;
         const buf = await resp.arrayBuffer();
         const rows = extractRowsFromBuffer(buf, item.slug);
         if (rows && rows.length) {
-          return { name: url.replace('./', ''), rows };
+          return { name: url.replace('./', ''), rows, fileDate };
         }
       } catch (e) {
         // Lanjut ke ekstensi berikutnya
@@ -1537,7 +1544,13 @@ async function loadRepoDataWorkbook() {
     const label = monthlyResults.length === 1
       ? monthlyResults[0].name
       : `${monthlyResults.length} File Bulanan (${monthlyResults[0].name} – ${monthlyResults[monthlyResults.length - 1].name})`;
-    buildDashboardFromCombinedRows(combinedRows, label, true);
+    const validDates = monthlyResults
+      .map(r => r.fileDate)
+      .filter(d => d instanceof Date && !isNaN(d));
+    const latestRepoDate = validDates.length > 0
+      ? new Date(Math.max(...validDates.map(d => d.getTime())))
+      : null;
+    buildDashboardFromCombinedRows(combinedRows, label, true, latestRepoDate);
     return true;
   }
 
@@ -1547,10 +1560,12 @@ async function loadRepoDataWorkbook() {
     try {
       const resp = await fetch(`${url}?v=${Date.now()}`, { cache: 'no-store' });
       if (!resp.ok) continue;
+      const lastModHeader = resp.headers.get('Last-Modified');
+      const fileDate = lastModHeader ? new Date(lastModHeader) : null;
       const buf = await resp.arrayBuffer();
       const rows = extractRowsFromBuffer(buf);
       const fileName = url.replace('./', '');
-      buildDashboardFromCombinedRows(rows, fileName, true);
+      buildDashboardFromCombinedRows(rows, fileName, true, fileDate);
       return true;
     } catch (e) {
       // Coba kandidat berikutnya
